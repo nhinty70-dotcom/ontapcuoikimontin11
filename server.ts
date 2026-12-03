@@ -18,7 +18,9 @@ import {
   getTeacherAuthStatus,
   loginTeacher,
   requireTeacherAuth,
+  sealExamSession,
   setupInitialTeacher,
+  unsealExamSession,
   type AuthenticatedTeacherRequest,
 } from './server/auth.ts';
 import { generateTemplateFile, parseQuestionFile, validateQuestionIssues } from './server/parser.ts';
@@ -264,6 +266,7 @@ app.post('/api/exam/start', async (req: Request, res: Response) => {
 
     const responseSession: ActiveExamSession = {
       sessionId,
+      examToken: sealExamSession(session),
       studentName: cleanName,
       studentClass: cleanClass,
       startedAt: session.startedAt,
@@ -282,7 +285,14 @@ app.post('/api/exam/start', async (req: Request, res: Response) => {
 app.get('/api/exam/session/:sessionId', async (req: Request, res: Response) => {
   try {
     const sessionId = String(req.params.sessionId ?? '');
-    const session = await getExamSession(sessionId);
+    const tokenParam = typeof req.query.token === 'string' ? req.query.token : '';
+    let session = await getExamSession(sessionId);
+    if (!session && tokenParam) {
+      const unsealed = unsealExamSession(tokenParam);
+      if (unsealed && unsealed.sessionId === sessionId) {
+        session = unsealed;
+      }
+    }
     if (!session) {
       res.status(404).json({ error: 'Không tìm thấy phiên kiểm tra.' });
       return;
@@ -308,6 +318,7 @@ app.get('/api/exam/session/:sessionId', async (req: Request, res: Response) => {
       submitted: false,
       session: {
         sessionId: session.sessionId,
+        examToken: tokenParam || sealExamSession(session),
         studentName: session.studentName,
         studentClass: session.studentClass,
         startedAt: session.startedAt,
@@ -324,8 +335,9 @@ app.get('/api/exam/session/:sessionId', async (req: Request, res: Response) => {
 
 app.post('/api/exam/submit', async (req: Request, res: Response) => {
   try {
-    const { sessionId, answers } = req.body as {
+    const { sessionId, examToken, answers } = req.body as {
       sessionId?: string;
+      examToken?: string;
       answers?: Record<string, string | null>;
     };
 
@@ -334,7 +346,13 @@ app.post('/api/exam/submit', async (req: Request, res: Response) => {
       return;
     }
 
-    const session = await getExamSession(sessionId);
+    let session = await getExamSession(sessionId);
+    if (!session && examToken) {
+      const unsealed = unsealExamSession(examToken);
+      if (unsealed && unsealed.sessionId === sessionId) {
+        session = unsealed;
+      }
+    }
     if (!session) {
       res.status(404).json({ error: 'Phiên kiểm tra không tồn tại.' });
       return;

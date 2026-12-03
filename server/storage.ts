@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
@@ -58,9 +59,12 @@ const DEFAULT_CONFIG: ExamConfig = {
   shuffleOptions: true,
 };
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'tin11_data')
+  : path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
+let memoryDbCache: LocalDatabaseSchema | null = null;
 let supabaseClient: SupabaseClient | null = null;
 
 export function isSupabaseConfigured(): boolean {
@@ -79,39 +83,59 @@ function getSupabase(): SupabaseClient | null {
   return supabaseClient;
 }
 
-function ensureLocalDb(): LocalDatabaseSchema {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(DB_FILE)) {
-    const initial: LocalDatabaseSchema = {
-      questions: structuredClone(SAMPLE_QUESTIONS),
-      examSessions: [],
-      examResults: [],
-      examConfig: { ...DEFAULT_CONFIG },
-      teacherCredential: null,
-    };
-    fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
-  }
-  const raw = fs.readFileSync(DB_FILE, 'utf8');
-  const parsed = JSON.parse(raw) as Partial<LocalDatabaseSchema>;
+function createInitialLocalDb(): LocalDatabaseSchema {
   return {
-    questions: Array.isArray(parsed.questions) ? parsed.questions : structuredClone(SAMPLE_QUESTIONS),
-    examSessions: Array.isArray(parsed.examSessions) ? parsed.examSessions : [],
-    examResults: Array.isArray(parsed.examResults) ? parsed.examResults : [],
-    examConfig: parsed.examConfig ? { ...DEFAULT_CONFIG, ...parsed.examConfig } : { ...DEFAULT_CONFIG },
-    teacherCredential: parsed.teacherCredential ?? null,
+    questions: structuredClone(SAMPLE_QUESTIONS),
+    examSessions: [],
+    examResults: [],
+    examConfig: { ...DEFAULT_CONFIG },
+    teacherCredential: null,
   };
 }
 
-function saveLocalDb(db: LocalDatabaseSchema): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function ensureLocalDb(): LocalDatabaseSchema {
+  if (memoryDbCache) return memoryDbCache;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(DB_FILE)) {
+      const initial = createInitialLocalDb();
+      fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), 'utf8');
+      memoryDbCache = initial;
+      return initial;
+    }
+    const raw = fs.readFileSync(DB_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<LocalDatabaseSchema>;
+    const hydrated: LocalDatabaseSchema = {
+      questions: Array.isArray(parsed.questions) && parsed.questions.length > 0
+        ? parsed.questions
+        : structuredClone(SAMPLE_QUESTIONS),
+      examSessions: Array.isArray(parsed.examSessions) ? parsed.examSessions : [],
+      examResults: Array.isArray(parsed.examResults) ? parsed.examResults : [],
+      examConfig: parsed.examConfig ? { ...DEFAULT_CONFIG, ...parsed.examConfig } : { ...DEFAULT_CONFIG },
+      teacherCredential: parsed.teacherCredential ?? null,
+    };
+    memoryDbCache = hydrated;
+    return hydrated;
+  } catch {
+    memoryDbCache = createInitialLocalDb();
+    return memoryDbCache;
   }
-  const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf8');
-  fs.renameSync(tmpFile, DB_FILE);
+}
+
+function saveLocalDb(db: LocalDatabaseSchema): void {
+  memoryDbCache = db;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpFile = `${DB_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf8');
+    fs.renameSync(tmpFile, DB_FILE);
+  } catch {
+    // Keep safely in memoryDbCache if filesystem is read-only
+  }
 }
 
 function mapRowToQuestion(row: Record<string, unknown>): Question {

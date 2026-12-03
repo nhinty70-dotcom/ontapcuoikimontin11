@@ -12,7 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { ExamResult } from '../types.ts';
-import { getPracticeHistory } from '../utils/storage.ts';
+import { getPracticeHistory, getStoredExamHistory } from '../utils/storage.ts';
 
 interface HistoryViewProps {
   onViewResult: (result: ExamResult) => void;
@@ -40,7 +40,28 @@ export function HistoryView({ onViewResult, onStartExam }: HistoryViewProps) {
       if (!res.ok) {
         throw new Error(data.error || 'Không thể tải lịch sử học tập.');
       }
-      setResults(data.results ?? []);
+
+      const serverList = data.results ?? [];
+      const localList = getStoredExamHistory().filter((r) => {
+        const matchName =
+          !nameQuery.trim() ||
+          r.studentName.toLowerCase().includes(nameQuery.trim().toLowerCase());
+        const matchClass =
+          !classQuery.trim() ||
+          r.studentClass.toLowerCase().includes(classQuery.trim().toLowerCase());
+        return matchName && matchClass;
+      });
+
+      const mergedMap = new Map<string, ExamResult>();
+      for (const item of [...serverList, ...localList]) {
+        if (!mergedMap.has(item.id)) {
+          mergedMap.set(item.id, item);
+        }
+      }
+      const merged = Array.from(mergedMap.values()).sort(
+        (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
+      );
+      setResults(merged);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Lỗi tải lịch sử.');
     } finally {

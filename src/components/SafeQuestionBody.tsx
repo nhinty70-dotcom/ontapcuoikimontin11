@@ -36,12 +36,6 @@ export function SafeQuestionBody({
         <span>{topic}</span>
         <span aria-hidden="true">·</span>
         <span>{difficulty}</span>
-        {isSample && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="text-violet-600 dark:text-violet-400">Dữ liệu mẫu</span>
-          </>
-        )}
       </div>
 
       <h3 className="text-lg sm:text-xl font-semibold leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-line">

@@ -48,6 +48,7 @@ export interface ExamConfig {
 
 export interface ActiveExamSession {
   sessionId: string;
+  examToken?: string;
   studentName: string;
   studentClass: string;
   startedAt: string;

@@ -2,10 +2,46 @@ import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { getTeacherCredential, saveTeacherCredential } from './storage.ts';
 
+import type { StoredExamSession } from './storage.ts';
+
 const FALLBACK_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getSessionSecret(): string {
   return process.env.SESSION_SECRET?.trim() || FALLBACK_SESSION_SECRET;
+}
+
+function getExamSealKey(): Buffer {
+  const material =
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.VERCEL_DEPLOYMENT_ID?.trim() ||
+    process.env.VERCEL_URL?.trim() ||
+    FALLBACK_SESSION_SECRET;
+  return crypto.createHash('sha256').update(material).digest();
+}
+
+export function sealExamSession(session: StoredExamSession): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getExamSealKey(), iv);
+  const plaintext = Buffer.from(JSON.stringify(session), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+export function unsealExamSession(token: string): StoredExamSession | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const ciphertext = Buffer.from(parts[2], 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getExamSealKey(), iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    return JSON.parse(decrypted) as StoredExamSession;
+  } catch {
+    return null;
+  }
 }
 
 export function isEnvPasscodeConfigured(): boolean {

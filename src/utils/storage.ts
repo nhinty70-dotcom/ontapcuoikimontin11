@@ -1,13 +1,15 @@
-import type { OptionKey, PracticeAttemptRecord } from '../types.ts';
+import type { ExamResult, OptionKey, PracticeAttemptRecord } from '../types.ts';
 
 const THEME_KEY = 'tin11_theme';
 const ACTIVE_EXAM_KEY = 'tin11_active_exam_v1';
 const PRACTICE_WRONG_KEY = 'tin11_practice_wrong_ids_v1';
 const PRACTICE_HISTORY_KEY = 'tin11_practice_history_v1';
+const EXAM_HISTORY_KEY = 'tin11_exam_history_v1';
 const STUDENT_PROFILE_KEY = 'tin11_student_profile_v1';
 
 export interface StoredActiveExamProgress {
   sessionId: string;
+  examToken?: string;
   answers: Record<string, OptionKey | null>;
   flaggedIds: string[];
   currentIndex: number;
@@ -110,6 +112,27 @@ export function appendPracticeHistory(record: PracticeAttemptRecord): void {
   const next = [record, ...current].slice(0, 300);
   try {
     localStorage.setItem(PRACTICE_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
+export function getStoredExamHistory(): ExamResult[] {
+  try {
+    const raw = localStorage.getItem(EXAM_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ExamResult[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function appendStoredExamHistory(result: ExamResult): void {
+  const current = getStoredExamHistory().filter((r) => r.id !== result.id);
+  const next = [result, ...current].slice(0, 100);
+  try {
+    localStorage.setItem(EXAM_HISTORY_KEY, JSON.stringify(next));
   } catch {
     // ignore
   }

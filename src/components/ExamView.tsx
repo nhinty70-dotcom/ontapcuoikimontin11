@@ -11,6 +11,7 @@ import {
 import type { ActiveExamSession, ExamResult, OptionKey } from '../types.ts';
 import {
   addPracticeWrongIds,
+  appendStoredExamHistory,
   clearActiveExamProgress,
   getActiveExamProgress,
   getStoredStudentProfile,
@@ -67,7 +68,8 @@ export function ExamView({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`/api/exam/session/${encodeURIComponent(saved.sessionId)}`);
+        const tokenQuery = saved.examToken ? `?token=${encodeURIComponent(saved.examToken)}` : '';
+        const res = await fetch(`/api/exam/session/${encodeURIComponent(saved.sessionId)}${tokenQuery}`);
         if (!res.ok) {
           clearActiveExamProgress();
           if (!cancelled) setRestoring(false);
@@ -115,6 +117,7 @@ export function ExamView({
     if (!session) return;
     saveActiveExamProgress({
       sessionId: session.sessionId,
+      examToken: session.examToken,
       answers,
       flaggedIds,
       currentIndex,
@@ -134,6 +137,7 @@ export function ExamView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId: session.sessionId,
+          examToken: session.examToken,
           answers,
         }),
       });
@@ -143,6 +147,7 @@ export function ExamView({
         throw new Error(data.error || 'Không thể nộp bài kiểm tra.');
       }
       clearActiveExamProgress();
+      appendStoredExamHistory(data);
       const wrongIds = data.details.filter((d) => !d.isCorrect).map((d) => d.questionId);
       if (wrongIds.length > 0) {
         addPracticeWrongIds(wrongIds);
