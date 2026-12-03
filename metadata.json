@@ -1,0 +1,6 @@
+{
+  "name": "Tin Học 11 – Chinh Phục Cuối Kì",
+  "description": "Ứng dụng ôn tập kiến thức và luyện thi trắc nghiệm cuối học kì môn Tin học 11 với ngân hàng câu hỏi tương tác, kiểm tra thử 14 câu chuẩn cấu trúc và quản trị dành cho giáo viên.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
