@@ -35,6 +35,7 @@ import type {
 interface TeacherAuthStatus {
   needsSetup: boolean;
   envPasscodeConfigured: boolean;
+  envEmailConfigured?: boolean;
   teacherName?: string;
   teacherEmail?: string;
 }
@@ -83,8 +84,8 @@ export function TeacherPortalView({
   // Auth state
   const [authStatus, setAuthStatus] = useState<TeacherAuthStatus | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginName, setLoginName] = useState('');
+  const [loginEmail, setLoginEmail] = useState('nhinty70@fpt.edu.vn');
+  const [loginName, setLoginName] = useState('Giáo viên Tin học 11');
   const [loginPassword, setLoginPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
@@ -148,8 +149,20 @@ export function TeacherPortalView({
     (async () => {
       try {
         const res = await fetch('/api/auth/status');
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          throw new Error('Không thể kết nối dịch vụ xác thực.');
+        }
         const data = (await res.json()) as TeacherAuthStatus;
-        if (!cancelled) setAuthStatus(data);
+        if (!cancelled) {
+          setAuthStatus(data);
+          if (data.teacherEmail) {
+            setLoginEmail(data.teacherEmail);
+          }
+          if (data.teacherName) {
+            setLoginName(data.teacherName);
+          }
+        }
       } catch {
         if (!cancelled) setAuthError('Không thể kiểm tra trạng thái đăng nhập.');
       } finally {
@@ -215,9 +228,15 @@ export function TeacherPortalView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { token?: string; name?: string; error?: string };
-      if (!res.ok || !data.token) {
-        throw new Error(data.error || 'Xác thực không thành công.');
+      const rawText = await res.text();
+      let data: { token?: string; name?: string; error?: string } | null = null;
+      try {
+        data = JSON.parse(rawText) as { token?: string; name?: string; error?: string };
+      } catch {
+        data = null;
+      }
+      if (!res.ok || !data?.token) {
+        throw new Error(data?.error || 'Xác thực không thành công.');
       }
       setLoginPassword('');
       onAuthenticated(data.token, data.name || 'Giáo viên Tin học 11');
@@ -588,17 +607,17 @@ export function TeacherPortalView({
               </div>
             )}
 
-            {!authStatus?.envPasscodeConfigured && (
+            {(!authStatus?.envPasscodeConfigured || authStatus?.envEmailConfigured) && (
               <div>
                 <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Email giáo viên {isSetup ? '(bắt buộc)' : '(tùy chọn)'}
+                  Email giáo viên {isSetup || authStatus?.envEmailConfigured ? '(bắt buộc)' : '(tùy chọn)'}
                 </label>
                 <input
                   type="email"
-                  required={isSetup}
+                  required={isSetup || Boolean(authStatus?.envEmailConfigured)}
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
-                  placeholder="giaovien@truongthpt.edu.vn"
+                  placeholder="nhinty70@fpt.edu.vn"
                   className="w-full px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>

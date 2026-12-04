@@ -35,13 +35,19 @@ export function HistoryView({ onViewResult, onStartExam }: HistoryViewProps) {
       const params = new URLSearchParams();
       if (nameQuery.trim()) params.set('studentName', nameQuery.trim());
       if (classQuery.trim()) params.set('studentClass', classQuery.trim());
-      const res = await fetch(`/api/history?${params.toString()}`);
-      const data = (await res.json()) as { results?: ExamResult[]; error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Không thể tải lịch sử học tập.');
+
+      let serverList: ExamResult[] = [];
+      try {
+        const res = await fetch(`/api/history?${params.toString()}`);
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          const data = (await res.json()) as { results?: ExamResult[] };
+          serverList = data.results ?? [];
+        }
+      } catch {
+        // Fallback to localStorage history below
       }
 
-      const serverList = data.results ?? [];
       const localList = getStoredExamHistory().filter((r) => {
         const matchName =
           !nameQuery.trim() ||

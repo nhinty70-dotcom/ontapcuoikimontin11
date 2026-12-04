@@ -10,6 +10,11 @@ import {
 } from 'lucide-react';
 import type { ActiveExamSession, ExamResult, OptionKey } from '../types.ts';
 import {
+  restoreBuiltinExamSession,
+  startBuiltinExamSession,
+  submitBuiltinExamSession,
+} from '../utils/builtinFallback.ts';
+import {
   addPracticeWrongIds,
   appendStoredExamHistory,
   clearActiveExamProgress,
@@ -68,9 +73,31 @@ export function ExamView({
     let cancelled = false;
     (async () => {
       try {
+        if (saved.sessionId.startsWith('local-exam-')) {
+          const restored = restoreBuiltinExamSession(saved.sessionId);
+          if (restored && !cancelled) {
+            setSession(restored);
+            setAnswers(saved.answers ?? {});
+            setFlaggedIds(saved.flaggedIds ?? []);
+            setCurrentIndex(
+              Math.min(saved.currentIndex ?? 0, Math.max(0, restored.questions.length - 1))
+            );
+            const diffSec = Math.max(
+              0,
+              Math.floor((new Date(restored.expiresAt).getTime() - Date.now()) / 1000)
+            );
+            setRemainingSeconds(diffSec);
+          } else {
+            clearActiveExamProgress();
+          }
+          if (!cancelled) setRestoring(false);
+          return;
+        }
+
         const tokenQuery = saved.examToken ? `?token=${encodeURIComponent(saved.examToken)}` : '';
         const res = await fetch(`/api/exam/session/${encodeURIComponent(saved.sessionId)}${tokenQuery}`);
-        if (!res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
           clearActiveExamProgress();
           if (!cancelled) setRestoring(false);
           return;
@@ -132,27 +159,43 @@ export function ExamView({
     setError('');
 
     try {
-      const res = await fetch('/api/exam/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId: session.sessionId,
-          examToken: session.examToken,
-          answers,
-        }),
-      });
-      const data = (await res.json()) as ExamResult & { error?: string };
-      if (!res.ok) {
-        submittedOnceRef.current = false;
-        throw new Error(data.error || 'Không thể nộp bài kiểm tra.');
+      let result: ExamResult | null = null;
+      if (!session.sessionId.startsWith('local-exam-')) {
+        try {
+          const res = await fetch('/api/exam/submit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionId: session.sessionId,
+              examToken: session.examToken,
+              answers,
+            }),
+          });
+          const contentType = res.headers.get('content-type') || '';
+          if (res.ok && contentType.includes('application/json')) {
+            result = (await res.json()) as ExamResult;
+          }
+        } catch {
+          // Fallback below if built-in questions were used
+        }
       }
+
+      if (!result) {
+        result = submitBuiltinExamSession(session.sessionId, answers, session.questions, {
+          studentName: session.studentName,
+          studentClass: session.studentClass,
+          startedAt: session.startedAt,
+          durationMinutes: session.durationMinutes,
+        });
+      }
+
       clearActiveExamProgress();
-      appendStoredExamHistory(data);
-      const wrongIds = data.details.filter((d) => !d.isCorrect).map((d) => d.questionId);
+      appendStoredExamHistory(result);
+      const wrongIds = result.details.filter((d) => !d.isCorrect).map((d) => d.questionId);
       if (wrongIds.length > 0) {
         addPracticeWrongIds(wrongIds);
       }
-      onExamSubmitted(data);
+      onExamSubmitted(result);
     } catch (err) {
       submittedOnceRef.current = false;
       setError(err instanceof Error ? err.message : 'Lỗi khi nộp bài kiểm tra.');
@@ -193,22 +236,37 @@ export function ExamView({
 
     try {
       saveStoredStudentProfile(cleanName, cleanClass);
-      const res = await fetch('/api/exam/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentName: cleanName, studentClass: cleanClass }),
-      });
-      const data = (await res.json()) as ActiveExamSession & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Không thể tạo đề kiểm tra.');
+      let nextSession: ActiveExamSession | null = null;
+      try {
+        const res = await fetch('/api/exam/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ studentName: cleanName, studentClass: cleanClass }),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          nextSession = (await res.json()) as ActiveExamSession;
+        } else if (res.status === 400 && contentType.includes('application/json')) {
+          const errBody = (await res.json()) as { error?: string };
+          throw new Error(errBody.error || 'Không thể tạo đề kiểm tra.');
+        }
+      } catch (innerErr) {
+        if (innerErr instanceof Error && innerErr.message.includes('Ngân hàng hiện chỉ có')) {
+          throw innerErr;
+        }
       }
-      setSession(data);
+
+      if (!nextSession) {
+        nextSession = startBuiltinExamSession(cleanName, cleanClass, defaultDurationMinutes);
+      }
+
+      setSession(nextSession);
       setAnswers({});
       setFlaggedIds([]);
       setCurrentIndex(0);
       const diffSec = Math.max(
         1,
-        Math.floor((new Date(data.expiresAt).getTime() - Date.now()) / 1000)
+        Math.floor((new Date(nextSession.expiresAt).getTime() - Date.now()) / 1000)
       );
       setRemainingSeconds(diffSec);
     } catch (err) {

@@ -7,7 +7,12 @@ import type { StoredExamSession } from './storage.ts';
 const FALLBACK_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getSessionSecret(): string {
-  return process.env.SESSION_SECRET?.trim() || FALLBACK_SESSION_SECRET;
+  return (
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.VERCEL_DEPLOYMENT_ID?.trim() ||
+    process.env.VERCEL_URL?.trim() ||
+    FALLBACK_SESSION_SECRET
+  );
 }
 
 function getExamSealKey(): Buffer {
@@ -108,16 +113,20 @@ export function verifyTeacherToken(token: string): TeacherTokenPayload | null {
 export interface TeacherAuthStatus {
   needsSetup: boolean;
   envPasscodeConfigured: boolean;
+  envEmailConfigured?: boolean;
   teacherName?: string;
   teacherEmail?: string;
 }
 
 export async function getTeacherAuthStatus(): Promise<TeacherAuthStatus> {
   if (isEnvPasscodeConfigured()) {
+    const envEmail = process.env.TEACHER_EMAIL?.trim() || undefined;
     return {
       needsSetup: false,
       envPasscodeConfigured: true,
+      envEmailConfigured: Boolean(envEmail),
       teacherName: 'Giáo viên Tin học 11',
+      teacherEmail: envEmail,
     };
   }
   const existing = await getTeacherCredential();
@@ -125,11 +134,13 @@ export async function getTeacherAuthStatus(): Promise<TeacherAuthStatus> {
     return {
       needsSetup: true,
       envPasscodeConfigured: false,
+      envEmailConfigured: false,
     };
   }
   return {
     needsSetup: false,
     envPasscodeConfigured: false,
+    envEmailConfigured: false,
     teacherName: existing.name,
     teacherEmail: existing.email,
   };
@@ -168,11 +179,18 @@ export async function loginTeacher(password: string, email?: string): Promise<{ 
 
   const envPasscode = process.env.TEACHER_PASSCODE?.trim();
   if (envPasscode) {
+    const envEmail = process.env.TEACHER_EMAIL?.trim();
+    if (envEmail) {
+      const submittedEmail = (email ?? '').trim().toLowerCase();
+      if (!submittedEmail || !safeEqualStrings(submittedEmail, envEmail.toLowerCase())) {
+        throw new Error('Email hoặc mật khẩu giáo viên không chính xác.');
+      }
+    }
     if (!safeEqualStrings(cleanPassword, envPasscode)) {
-      throw new Error('Mật khẩu giáo viên không chính xác.');
+      throw new Error('Email hoặc mật khẩu giáo viên không chính xác.');
     }
     const name = 'Giáo viên Tin học 11';
-    const userEmail = email?.trim() || 'giaovien@tinhoc11.edu.vn';
+    const userEmail = email?.trim() || envEmail || 'giaovien@tinhoc11.edu.vn';
     return {
       token: signTeacherToken({ role: 'teacher', name, email: userEmail }),
       name,

@@ -8,6 +8,7 @@ import { HomeView, type OverviewData } from './components/HomeView.tsx';
 import { PracticeView } from './components/PracticeView.tsx';
 import { TeacherPortalView } from './components/TeacherPortalView.tsx';
 import type { ExamResult } from './types.ts';
+import { getBuiltinOverview } from './utils/builtinFallback.ts';
 import { getStoredTheme, setStoredTheme } from './utils/storage.ts';
 
 type ActiveRoute = 'home' | 'practice' | 'exam' | 'result' | 'history' | 'teacher';
@@ -46,11 +47,19 @@ export default function App() {
   const fetchOverview = useCallback(async () => {
     try {
       const res = await fetch('/api/overview');
-      if (!res.ok) return;
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        setOverview((prev) => prev ?? getBuiltinOverview());
+        return;
+      }
       const data = (await res.json()) as OverviewData;
-      setOverview(data);
+      if (data && typeof data.validQuestions === 'number') {
+        setOverview(data);
+      } else {
+        setOverview((prev) => prev ?? getBuiltinOverview());
+      }
     } catch {
-      // ignore transient errors
+      setOverview((prev) => prev ?? getBuiltinOverview());
     } finally {
       setOverviewLoading(false);
     }

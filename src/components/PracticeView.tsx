@@ -10,6 +10,10 @@ import {
 } from 'lucide-react';
 import type { OptionKey, PracticeCheckResponse, PublicQuestion } from '../types.ts';
 import {
+  checkBuiltinPracticeAnswer,
+  getBuiltinPracticeQuestions,
+} from '../utils/builtinFallback.ts';
+import {
   appendPracticeHistory,
   getPracticeWrongIds,
   updatePracticeWrongIds,
@@ -72,13 +76,27 @@ export function PracticeView({
         }
 
         const res = await fetch(`/api/practice/questions?${params.toString()}`);
-        const data = (await res.json()) as { questions?: PublicQuestion[]; error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || 'Không thể tải câu hỏi ôn tập.');
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          setQuestions(
+            getBuiltinPracticeQuestions(
+              targetMode,
+              targetTopic,
+              targetMode === 'wrong' ? (customIds ?? getPracticeWrongIds()) : undefined
+            )
+          );
+          return;
         }
+        const data = (await res.json()) as { questions?: PublicQuestion[]; error?: string };
         setQuestions(data.questions ?? []);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Lỗi tải câu hỏi.');
+      } catch {
+        setQuestions(
+          getBuiltinPracticeQuestions(
+            targetMode,
+            targetTopic,
+            targetMode === 'wrong' ? (customIds ?? getPracticeWrongIds()) : undefined
+          )
+        );
       } finally {
         setLoading(false);
       }
@@ -105,23 +123,36 @@ export function PracticeView({
     setChecking(true);
     setError('');
     try {
-      const res = await fetch('/api/practice/check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questionId: currentQuestion.id, selectedOption: option }),
-      });
-      const data = (await res.json()) as PracticeCheckResponse & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Không thể kiểm tra đáp án.');
+      let result: PracticeCheckResponse | null = null;
+      try {
+        const res = await fetch('/api/practice/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ questionId: currentQuestion.id, selectedOption: option }),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          result = (await res.json()) as PracticeCheckResponse;
+        }
+      } catch {
+        // Fallback below
       }
-      setCheckedMap((prev) => ({ ...prev, [currentQuestion.id]: data }));
-      const nextWrongIds = updatePracticeWrongIds(currentQuestion.id, data.isCorrect);
+
+      if (!result) {
+        result = checkBuiltinPracticeAnswer(currentQuestion.id, option);
+      }
+      if (!result) {
+        throw new Error('Không thể kiểm tra đáp án lúc này.');
+      }
+
+      setCheckedMap((prev) => ({ ...prev, [currentQuestion.id]: result }));
+      const nextWrongIds = updatePracticeWrongIds(currentQuestion.id, result.isCorrect);
       setWrongPoolIds(nextWrongIds);
       appendPracticeHistory({
         id: `pr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         questionId: currentQuestion.id,
         topic: currentQuestion.topic,
-        isCorrect: data.isCorrect,
+        isCorrect: result.isCorrect,
         timestamp: new Date().toISOString(),
       });
     } catch (err) {

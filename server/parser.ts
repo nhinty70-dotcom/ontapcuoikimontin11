@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import mammoth from 'mammoth';
-import { PDFParse } from 'pdf-parse';
 import * as XLSX from 'xlsx';
 import type {
   DifficultyLevel,
@@ -729,6 +728,7 @@ export async function parseQuestionFile(
   } else if (ext === 'docx' || ext === 'dox' || ext === 'doc') {
     rawQuestions = await parseWordBuffer(buffer, ext);
   } else if (ext === 'pdf') {
+    const { PDFParse } = await import('pdf-parse');
     const parser = new PDFParse({ data: buffer });
     try {
       const textResult = await parser.getText();
